@@ -1,4 +1,4 @@
-name: Build and Release Socat for Windows
+name: Build Socat for Windows (on Linux)
 
 on:
   workflow_dispatch:
@@ -7,65 +7,62 @@ on:
       - 'v*'
 
 jobs:
-  build-release:
-    runs-on: windows-latest
+  build-windows-on-linux:
+    # 이제 Linux 가상 환경에서 실행합니다.
+    runs-on: ubuntu-latest
 
     steps:
-      # 1. 리포지토리 코드 체크아웃 (줄 바꿈 문제를 원천적으로 해결)
-      - name: Checkout repository with LF line endings
+      # 1. 리포지토리 코드 체크아웃
+      - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          # 모든 파일의 줄 바꿈을 Unix 형식(LF)으로 강제
-          eol: 'lf'
 
-      # 2. Cygwin 및 빌드 도구 설치
-      - name: Install Cygwin with dependencies
-        uses: cygwin/cygwin-install-action@v4
-        with:
-          packages: make gcc-g++ libssl-devel zip
-
-      # 3. Socat 컴파일 (안정적인 스크립트 실행 방식)
-      - name: Compile Socat
+      # 2. 크로스 컴파일러(MinGW) 및 빌드 도구 설치
+      - name: Install Build Dependencies (MinGW)
         run: |
-          # PowerShell Here-String을 사용해 Bash 스크립트 파일 생성
-          # 이제 checkout 단계에서 줄바꿈이 처리되므로, -replace는 더 이상 필요 없음
-          Set-Content -Path "compile.sh" -Value @'
-          #!/bin/bash
-          set -e
-          echo "--- Changing directory to socat source ---"
+          sudo apt-get update
+          # mingw-w64: Windows용 크로스 컴파일러
+          # build-essential: make, gcc 등 기본 빌드 도구
+          # zip: 패키징용
+          sudo apt-get install -y mingw-w64 build-essential zip
+
+      # 3. Socat 크로스 컴파일
+      - name: Cross-compile Socat for Windows
+        # 이제 복잡한 트릭 없이, 표준 Linux 셸에서 직접 실행합니다.
+        run: |
           cd socat-1.8.0.3
-          echo "--- Running configure script ---"
-          CFLAGS='-D_GNU_SOURCE -D_XOPEN_SOURCE=600' ./configure --disable-libwrap --disable-fips
+          
+          echo "--- Running configure for cross-compilation ---"
+          # --host: 어떤 시스템을 타겟으로 빌드할지 지정 (Windows 64비트)
+          # 이것이 크로스 컴파일의 핵심입니다.
+          ./configure --host=x86_64-w64-mingw32 --disable-libwrap --disable-fips
+          
           echo "--- Running make ---"
           make
+          
           echo "--- Compilation successful, socat.exe created. ---"
-          ls -l socat.exe
-          '@
-          # bash를 실행하고, 작업 공간으로 이동한 뒤, 스크립트를 실행
-          bash.exe --login -c "cd '$(cygpath '${{ github.workspace }}')' && ./compile.sh"
+          file socat.exe # 생성된 파일이 Windows PE 파일인지 확인 (PE32+ executable ... for MS Windows)
 
-      # 4. 결과물 패키징
+      # 4. 결과물 패키징 (socat.exe + 필요한 Windows DLLs)
       - name: Package artifacts
         run: |
-          Set-Content -Path "package.sh" -Value @'
-          #!/bin/bash
-          set -e
-          echo "--- Packaging files ---"
           mkdir -p release_package
+          
           echo "Copying socat.exe..."
           cp socat-1.8.0.3/socat.exe release_package/
-          echo "Copying dependencies (DLLs)..."
-          # PowerShell 파싱 문제를 피하기 위해 `$`를 백틱(`)으로 이스케이프
-          for dll in $(ldd socat-1.8.0.3/socat.exe | grep '=> /usr/bin' | awk '{print `$3}'); do
-            cp "$dll" release_package/
-            echo "Copied $dll"
-          done
+
+          echo "Copying required MinGW DLLs..."
+          # MinGW로 빌드된 socat.exe가 의존하는 Windows용 DLL들을 복사합니다.
+          # 이 파일들은 MinGW 설치 경로에 있습니다.
+          cp /usr/x86_64-w64-mingw32/bin/libgcc_s_seh-1.dll release_package/
+          cp /usr/x86_64-w64-mingw32/bin/libwinpthread-1.dll release_package/
+          # OpenSSL 의존성 DLL 복사 (socat은 libssl, libcrypto를 사용)
+          cp /usr/x86_64-w64-mingw32/bin/libssl-*.dll release_package/
+          cp /usr/x86_64-w64-mingw32/bin/libcrypto-*.dll release_package/
+          
           echo "Zipping the package..."
           cd release_package
           zip ../socat-windows.zip *
           echo "--- Packaging complete ---"
-          '@
-          bash.exe --login -c "cd '$(cygpath '${{ github.workspace }}')' && ./package.sh"
 
       # 5. GitHub Release 생성
       - name: Create Release
@@ -78,7 +75,7 @@ jobs:
           tag_name: ${{ github.ref }}
           release_name: Release ${{ github.ref_name }}
           body: |
-            Automated release of socat for Windows, compiled via GitHub Actions.
+            Automated release of socat for Windows, cross-compiled on Linux via GitHub Actions.
           draft: false
           prerelease: false
 
