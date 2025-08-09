@@ -1,154 +1,53 @@
-name: build-and-release-socat-windows
+name: Build and Release Socat for Windows
 
 on:
+  workflow_dispatch:
   push:
     tags:
-      - "v*"
-  workflow_dispatch:
+      - 'v*'
 
 jobs:
-  build-windows-msys:
-    name: Build socat 1.8.0.3 (Windows MSYS)
+  build-release:
     runs-on: windows-latest
-    env:
-      SOCAT_VERSION: "1.8.0.3"
+
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up MSYS2 (MSYS)
-        uses: msys2/setup-msys2@v2
+      - name: Install Cygwin with dependencies
+        uses: cygwin/cygwin-install-action@v4
         with:
-          msystem: MSYS
-          update: true
-          install: >-
-            base-devel
-            git
-            make
-            autoconf
-            automake
-            libtool
-            pkgconf
-            openssl
-            zlib
-            readline
-            file
-            unzip
-            tar
-            gzip
-            xz
-            patch
-            gcc
+          packages: make gcc-g++ libssl-devel zip
 
-      - name: Show toolchain info
-        shell: msys2 {0}
+      - name: Compile Socat
         run: |
-          set -e
-          uname -a
-          which gcc
-          gcc --version
-          pacman -Q | grep -E '^(gcc|openssl|zlib|readline|pkgconf)\b' || true
+          bash.exe --login -c "cd socat-1.8.0.3 && CFLAGS='-D_GNU_SOURCE -D_XOPEN_SOURCE=600' ./configure --disable-libwrap --disable-fips && make"
 
-      - name: Prepare source
-        shell: msys2 {0}
+      - name: Package artifacts
         run: |
-          set -e
-          cd socat-1.8.0.3
-          if [ ! -f configure ]; then
-            autoreconf -fi
-          fi
+          bash.exe --login -c "mkdir release_package && cp socat-1.8.0.3/socat.exe release_package/ && for dll in \$(ldd socat-1.8.0.3/socat.exe | grep '=> /usr/bin' | awk '{print \$3}'); do cp \"\$dll\" release_package/; done && cd release_package && zip ../socat-windows.zip *"
 
-      - name: Configure (MSYS)
-        shell: msys2 {0}
-        run: |
-          set -e
-          cd socat-1.8.0.3
-          export PKG_CONFIG_PATH="/usr/lib/pkgconfig"
-          ./configure --prefix=/usr
-
-      - name: Build
-        shell: msys2 {0}
-        run: |
-          set -e
-          cd socat-1.8.0.3
-          make -j"$(nproc)"
-          echo "Built files:"
-          ls -al .
-          ls -al src || true
-          if command -v file >/dev/null 2>&1; then
-            file socat 2>/dev/null || true
-            file src/socat 2>/dev/null || true
-          fi
-
-      - name: Install to staging
-        shell: msys2 {0}
-        run: |
-          set -e
-          cd socat-1.8.0.3
-          rm -rf dist
-          mkdir -p dist
-          if [ -f socat.exe ]; then
-            cp -v socat.exe dist/
-          elif [ -f src/socat.exe ]; then
-            cp -v src/socat.exe dist/
-          elif [ -f socat ]; then
-            cp -v socat dist/socat.exe
-          elif [ -f src/socat ]; then
-            cp -v src/socat dist/socat.exe
-          fi
-          for f in filan procan; do
-            if [ -f "$f.exe" ]; then cp -v "$f.exe" dist/; fi
-            if [ -f "$f" ]; then cp -v "$f" dist/"$f".exe; fi
-            if [ -f "src/$f.exe" ]; then cp -v "src/$f.exe" dist/; fi
-            if [ -f "src/$f" ]; then cp -v "src/$f" dist/"$f".exe; fi
-          done
-          for dll in \
-            /usr/bin/msys-2.0.dll \
-            /usr/bin/msys-crypto-*.dll \
-            /usr/bin/msys-ssl-*.dll \
-            /usr/bin/msys-zlib*.dll \
-            /usr/bin/msys-readline*.dll; do
-            if [ -f "$dll" ]; then cp -v "$dll" dist/; fi
-          done
-
-      - name: Package artifact (zip)
-        shell: bash
-        run: |
-          set -e
-          cd socat-1.8.0.3/dist
-          zip -r "../../socat-${SOCAT_VERSION}-windows-msys-x64.zip" .
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: socat-${{ env.SOCAT_VERSION }}-windows-msys-x64
-          path: socat-1.8.0.3/dist/*
-          if-no-files-found: error
-          retention-days: 7
-
-  release:
-    name: Create GitHub Release
-    needs: build-windows-msys
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Download artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: socat-1.8.0.3-windows-msys-x64
-          path: dist
-
-      - name: Zip asset
-        run: |
-          set -e
-          rm -f socat-1.8.0.3-windows-msys-x64.zip || true
-          cd dist
-          zip -r ../socat-1.8.0.3-windows-msys-x64.zip .
-
-      - name: Create release and upload asset
-        uses: softprops/action-gh-release@v2
-        with:
-          files: socat-1.8.0.3-windows-msys-x64.zip
+      - name: Create Release
+        if: startsWith(github.ref, 'refs/tags/')
+        id: create_release
+        uses: actions/create-release@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tag_name: ${{ github.ref }}
+          release_name: Release ${{ github.ref_name }}
+          body: |
+            Automated release of socat for Windows, compiled via GitHub Actions.
+          draft: false
+          prerelease: false
+
+      - name: Upload Release Asset
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: actions/upload-release-asset@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          upload_url: ${{ steps.create_release.outputs.upload_url }}
+          asset_path: ./socat-windows.zip
+          asset_name: socat-${{ github.ref_name }}-windows.zip
+          asset_content_type: application/zip
