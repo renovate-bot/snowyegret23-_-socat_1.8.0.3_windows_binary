@@ -11,9 +11,12 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      # 1. 리포지토리 코드 체크아웃
-      - name: Checkout repository
+      # 1. 리포지토리 코드 체크아웃 (줄 바꿈 문제를 원천적으로 해결)
+      - name: Checkout repository with LF line endings
         uses: actions/checkout@v4
+        with:
+          # 모든 파일의 줄 바꿈을 Unix 형식(LF)으로 강제
+          eol: 'lf'
 
       # 2. Cygwin 및 빌드 도구 설치
       - name: Install Cygwin with dependencies
@@ -21,11 +24,12 @@ jobs:
         with:
           packages: make gcc-g++ libssl-devel zip
 
-      # 3. Socat 컴파일 (줄 바꿈 문제 해결)
+      # 3. Socat 컴파일 (안정적인 스크립트 실행 방식)
       - name: Compile Socat
         run: |
-          # Bash 스크립트 내용을 PowerShell 변수에 저장 (이때는 CRLF 상태)
-          $BASH_SCRIPT_CONTENT = @"
+          # PowerShell Here-String을 사용해 Bash 스크립트 파일 생성
+          # 이제 checkout 단계에서 줄바꿈이 처리되므로, -replace는 더 이상 필요 없음
+          Set-Content -Path "compile.sh" -Value @'
           #!/bin/bash
           set -e
           echo "--- Changing directory to socat source ---"
@@ -36,18 +40,14 @@ jobs:
           make
           echo "--- Compilation successful, socat.exe created. ---"
           ls -l socat.exe
-          "@
-          # Windows(CRLF) 줄 바꿈을 Unix(LF) 줄 바꿈으로 변환
-          $UNIX_SCRIPT_CONTENT = $BASH_SCRIPT_CONTENT -replace "`r`n", "`n"
-          # 변환된 내용을 파일로 저장
-          Set-Content -Path "compile.sh" -Value $UNIX_SCRIPT_CONTENT
-          # bash를 실행하여 스크립트 실행
+          '@
+          # bash를 실행하고, 작업 공간으로 이동한 뒤, 스크립트를 실행
           bash.exe --login -c "cd '$(cygpath '${{ github.workspace }}')' && ./compile.sh"
 
-      # 4. 결과물 패키징 (동일하게 줄 바꿈 문제 해결)
+      # 4. 결과물 패키징
       - name: Package artifacts
         run: |
-          $BASH_SCRIPT_CONTENT = @"
+          Set-Content -Path "package.sh" -Value @'
           #!/bin/bash
           set -e
           echo "--- Packaging files ---"
@@ -55,17 +55,16 @@ jobs:
           echo "Copying socat.exe..."
           cp socat-1.8.0.3/socat.exe release_package/
           echo "Copying dependencies (DLLs)..."
-          for dll in \$(ldd socat-1.8.0.3/socat.exe | grep '=> /usr/bin' | awk '{print \$3}'); do
-            cp "\$dll" release_package/
-            echo "Copied \$dll"
+          # PowerShell 파싱 문제를 피하기 위해 `$`를 백틱(`)으로 이스케이프
+          for dll in $(ldd socat-1.8.0.3/socat.exe | grep '=> /usr/bin' | awk '{print `$3}'); do
+            cp "$dll" release_package/
+            echo "Copied $dll"
           done
           echo "Zipping the package..."
           cd release_package
           zip ../socat-windows.zip *
           echo "--- Packaging complete ---"
-          "@
-          $UNIX_SCRIPT_CONTENT = $BASH_SCRIPT_CONTENT -replace "`r`n", "`n"
-          Set-Content -Path "package.sh" -Value $UNIX_SCRIPT_CONTENT
+          '@
           bash.exe --login -c "cd '$(cygpath '${{ github.workspace }}')' && ./package.sh"
 
       # 5. GitHub Release 생성
