@@ -13,7 +13,6 @@ jobs:
 
     env:
       SOCAT_VERSION: "1.8.0.3"
-      MSYS2_ROOT: "C:\\msys64"
 
     steps:
       - name: Checkout
@@ -37,10 +36,12 @@ jobs:
             automake
             libtool
             make
-            mingw-w64-x86_64-toolchain
+            mingw-w64-x86_64-binutils
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-make
+            mingw-w64-x86_64-pkgconf
             mingw-w64-x86_64-openssl
-            mingw-w64-x86_64-libutil-linux
-            mingw-w64-x86_64-libreadline
+            mingw-w64-x86_64-readline
             mingw-w64-x86_64-zlib
             mingw-w64-x86_64-libiconv
 
@@ -50,9 +51,10 @@ jobs:
           uname -a
           which gcc
           gcc --version
+          pacman -Q | grep -E 'mingw-w64-x86_64-(gcc|openssl|readline|zlib|libiconv)'
 
       - name: Prepare source
-        shell: bash
+        shell: msys2 {0}
         run: |
           set -e
           cd socat-1.8.0.3
@@ -62,6 +64,8 @@ jobs:
 
       - name: Configure (MinGW64)
         shell: msys2 {0}
+        env:
+          PKG_CONFIG: x86_64-w64-mingw32-pkg-config
         run: |
           set -e
           cd socat-1.8.0.3
@@ -70,6 +74,7 @@ jobs:
           export AR=x86_64-w64-mingw32-ar
           export RANLIB=x86_64-w64-mingw32-ranlib
           export STRIP=x86_64-w64-mingw32-strip
+          export PKG_CONFIG_PATH="/mingw64/lib/pkgconfig"
           ./configure --host=x86_64-w64-mingw32 --prefix=/mingw64
 
       - name: Build
@@ -78,7 +83,8 @@ jobs:
           set -e
           cd socat-1.8.0.3
           make -j$(nproc)
-          file socat || true
+          ls -al
+          file socat* || true
 
       - name: Install to staging
         shell: msys2 {0}
@@ -92,10 +98,8 @@ jobs:
           elif [ -f src/socat.exe ]; then
             cp -v src/socat.exe dist/
           fi
-
           if [ -f filan.exe ]; then cp -v filan.exe dist/; fi
           if [ -f procan.exe ]; then cp -v procan.exe dist/; fi
-          
 
       - name: Package artifact (zip)
         shell: bash
@@ -124,17 +128,16 @@ jobs:
           name: socat-1.8.0.3-windows-x64
           path: dist
 
-      - name: Re-zip (if needed)
+      - name: Zip asset
         run: |
           set -e
-          if [ ! -f socat-1.8.0.3-windows-x64.zip ]; then
-            zip -r socat-1.8.0.3-windows-x64.zip dist
-          fi
+          if [ -f "socat-1.8.0.3-windows-x64.zip" ]; then rm -f socat-1.8.0.3-windows-x64.zip; fi
+          cd dist
+          zip -r ../socat-1.8.0.3-windows-x64.zip .
 
       - name: Create release and upload asset
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            socat-1.8.0.3-windows-x64.zip
+          files: socat-1.8.0.3-windows-x64.zip
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
