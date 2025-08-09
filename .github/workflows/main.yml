@@ -10,10 +10,8 @@ jobs:
   build-windows-msys2:
     name: Build socat 1.8.0.3 (Windows MinGW64)
     runs-on: windows-latest
-
     env:
       SOCAT_VERSION: "1.8.0.3"
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -61,6 +59,42 @@ jobs:
           cd socat-1.8.0.3
           if [ ! -f configure ]; then
             autoreconf -fi
+          fi
+
+      - name: Apply Windows patches (stdint, winsock includes)
+        shell: msys2 {0}
+        run: |
+          set -e
+          cd socat-1.8.0.3
+          if [ -f xioconfig.h ] && ! grep -q '^#include <stdint.h>' xioconfig.h; then
+            sed -i '1i #include <stdint.h>' xioconfig.h
+            echo "Patched xioconfig.h to include <stdint.h>"
+          fi
+          if [ -f sysincludes.h ]; then
+            awk '
+              BEGIN{ injected=0 }
+              {
+                if (!injected && $0 ~ /#include[[:space:]]*<arpa\/inet.h>/) {
+                  print "#if defined(_WIN32) || defined(__MINGW32__)"
+
+                  print "# include <winsock2.h>"
+                  print "# include <ws2tcpip.h>"
+                  print "# ifndef socklen_t"
+                  print "typedef int socklen_t;"
+                  print "# endif"
+                  print "#else"
+                  print $0
+                  injected=1
+                } else {
+                  print $0
+                }
+              }
+              END{
+                if (injected) print "#endif"
+              }
+            ' sysincludes.h > sysincludes.h.new
+            mv sysincludes.h.new sysincludes.h
+            echo "Patched sysincludes.h to conditionally include winsock headers"
           fi
 
       - name: Configure (MinGW64)
@@ -151,7 +185,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-
     steps:
       - name: Download artifact
         uses: actions/download-artifact@v4
