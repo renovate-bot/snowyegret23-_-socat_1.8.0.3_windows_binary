@@ -1,4 +1,4 @@
-name: Build Socat for Windows (on Linux)
+name: Build Socat for Windows (with MSYS2)
 
 on:
   workflow_dispatch:
@@ -7,54 +7,57 @@ on:
       - 'v*'
 
 jobs:
-  build-windows-on-linux:
-    runs-on: ubuntu-latest
+  build-windows-with-msys2:
+    # 다시 Windows 환경으로 돌아옵니다.
+    runs-on: windows-latest
 
     steps:
       # 1. 리포지토리 코드 체크아웃
+      # MSYS2 셸은 Git의 줄바꿈 자동 변환에 영향을 받지 않으므로 eol 설정이 필요 없습니다.
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. 크로스 컴파일러(MinGW) 및 빌드 도구 설치
-      - name: Install Build Dependencies (MinGW)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y mingw-w64 build-essential zip
+      # 2. MSYS2 환경 설정 (가장 중요한 단계)
+      - name: Set up MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          # MINGW64 환경을 업데이트
+          update: true
+          # MSYS2의 pacman 패키지 관리자로 필요한 모든 도구를 한번에 설치
+          install: >-
+            git
+            make
+            mingw-w64-x86_64-toolchain
+            mingw-w64-x86_64-openssl
+            mingw-w64-x86_64-readline
 
-      # 3. Socat 크로스 컴파일 (실행 권한 문제 해결)
-      - name: Cross-compile Socat for Windows
+      # 3. Socat 컴파일 (MSYS2 셸에서 실행)
+      # 이제 모든 것이 간단하고 명확해집니다.
+      - name: Build Socat
+        # 모든 run 명령어는 MSYS2의 MINGW64 셸에서 실행됩니다.
+        shell: msys2 {0}
         run: |
           cd socat-1.8.0.3
           
-          echo "--- Granting execute permission to configure script ---"
-          # Git 체크아웃 후 실행 권한이 없을 수 있으므로 명시적으로 추가
-          chmod +x configure
-          
-          echo "--- Running configure for cross-compilation ---"
-          # --host: 어떤 시스템을 타겟으로 빌드할지 지정 (Windows 64비트)
-          ./configure --host=x86_64-w64-mingw32 --disable-libwrap --disable-fips
-          
-          echo "--- Running make ---"
+          # 이제 configure 스크립트는 필요한 모든 헤더와 라이브러리를 찾을 수 있습니다.
+          ./configure
           make
           
-          echo "--- Compilation successful, socat.exe created. ---"
+          echo "--- Compilation successful ---"
           file socat.exe
 
       # 4. 결과물 패키징
       - name: Package artifacts
+        shell: msys2 {0}
         run: |
           mkdir -p release_package
           
           echo "Copying socat.exe..."
           cp socat-1.8.0.3/socat.exe release_package/
 
-          echo "Copying required MinGW DLLs..."
-          # MinGW로 빌드된 socat.exe가 의존하는 Windows용 DLL들을 복사
-          cp /usr/x86_64-w64-mingw32/bin/libgcc_s_seh-1.dll release_package/
-          cp /usr/x86_64-w64-mingw32/bin/libwinpthread-1.dll release_package/
-          # socat은 libssl, libcrypto를 사용하므로 해당 DLL 복사
-          cp /usr/x86_64-w64-mingw32/bin/libssl-*.dll release_package/
-          cp /usr/x86_64-w64-mingw32/bin/libcrypto-*.dll release_package/
+          echo "Copying required runtime DLLs..."
+          # ldd를 이용해 socat.exe에 필요한 모든 DLL을 찾아 자동으로 복사
+          ldd socat-1.8.0.3/socat.exe | grep -o '/mingw64/bin/.*\.dll' | xargs -I {} cp {} release_package/
           
           echo "Zipping the package..."
           cd release_package
@@ -72,7 +75,7 @@ jobs:
           tag_name: ${{ github.ref }}
           release_name: Release ${{ github.ref_name }}
           body: |
-            Automated release of socat for Windows, cross-compiled on Linux via GitHub Actions.
+            Automated release of socat for Windows, built with MSYS2 via GitHub Actions.
           draft: false
           prerelease: false
 
