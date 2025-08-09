@@ -21,11 +21,50 @@ jobs:
 
       - name: Compile Socat
         run: |
-          bash.exe --login -c "cd \"$(cygpath '${{ github.workspace }}')/socat-1.8.0.3\" && CFLAGS='-D_GNU_SOURCE -D_XOPEN_SOURCE=600' ./configure --disable-libwrap --disable-fips && make"
+          $BASH_SCRIPT = @"
+          #!/bin/bash
+          set -e
+          cd "$(cygpath '${{ github.workspace }}')/socat-1.8.0.3"
+          
+          echo "--- Running configure script ---"
+          CFLAGS='-D_GNU_SOURCE -D_XOPEN_SOURCE=600' ./configure --disable-libwrap --disable-fips
+          
+          echo "--- Running make ---"
+          make
+          
+          echo "--- Compilation successful, socat.exe created. ---"
+          ls -l socat.exe # 파일 생성 확인 및 디버깅용
+          "@
+          Set-Content -Path "compile.sh" -Value $BASH_SCRIPT
+          bash.exe --login compile.sh
 
       - name: Package artifacts
         run: |
-          bash.exe --login -c "cd \"$(cygpath '${{ github.workspace }}')\" && mkdir release_package && cp socat-1.8.0.3/socat.exe release_package/ && for dll in \$(ldd socat-1.8.0.3/socat.exe | grep '=> /usr/bin' | awk '{print \$3}'); do cp \"\$dll\" release_package/; done && cd release_package && zip ../socat-windows.zip *"
+          $BASH_SCRIPT = @"
+          #!/bin/bash
+          set -e
+
+          cd "$(cygpath '${{ github.workspace }}')"
+
+          echo "--- Packaging files ---"
+          mkdir -p release_package
+          
+          echo "Copying socat.exe..."
+          cp socat-1.8.0.3/socat.exe release_package/
+
+          echo "Copying dependencies (DLLs)..."
+          for dll in \$(ldd socat-1.8.0.3/socat.exe | grep '=> /usr/bin' | awk '{print \$3}'); do
+            cp "\$dll" release_package/
+            echo "Copied \$dll"
+          done
+          
+          echo "Zipping the package..."
+          cd release_package
+          zip ../socat-windows.zip *
+          echo "--- Packaging complete ---"
+          "@
+          Set-Content -Path "package.sh" -Value $BASH_SCRIPT
+          bash.exe --login package.sh
 
       - name: Create Release
         if: startsWith(github.ref, 'refs/tags/')
@@ -50,4 +89,4 @@ jobs:
           upload_url: ${{ steps.create_release.outputs.upload_url }}
           asset_path: ./socat-windows.zip
           asset_name: socat-${{ github.ref_name }}-windows.zip
-          asset_content_type: application/zip
+          asset_content_type: application/zip```
