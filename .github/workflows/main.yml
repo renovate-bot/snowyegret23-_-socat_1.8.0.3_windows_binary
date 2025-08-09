@@ -1,0 +1,140 @@
+name: build-and-release-socat-windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build-windows-msys2:
+    name: Build socat 1.8.0.3 (Windows MSYS2/MinGW64)
+    runs-on: windows-latest
+
+    env:
+      SOCAT_VERSION: "1.8.0.3"
+      MSYS2_ROOT: "C:\\msys64"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSYS2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            base-devel
+            git
+            wget
+            unzip
+            tar
+            gzip
+            xz
+            patch
+            autoconf
+            automake
+            libtool
+            make
+            mingw-w64-x86_64-toolchain
+            mingw-w64-x86_64-openssl
+            mingw-w64-x86_64-libutil-linux
+            mingw-w64-x86_64-libreadline
+            mingw-w64-x86_64-zlib
+            mingw-w64-x86_64-libiconv
+
+      - name: Show toolchain info
+        shell: msys2 {0}
+        run: |
+          uname -a
+          which gcc
+          gcc --version
+
+      - name: Prepare source
+        shell: bash
+        run: |
+          set -e
+          cd socat-1.8.0.3
+          if [ ! -f configure ]; then
+            autoreconf -fi
+          fi
+
+      - name: Configure (MinGW64)
+        shell: msys2 {0}
+        run: |
+          set -e
+          cd socat-1.8.0.3
+          export CC=x86_64-w64-mingw32-gcc
+          export CXX=x86_64-w64-mingw32-g++
+          export AR=x86_64-w64-mingw32-ar
+          export RANLIB=x86_64-w64-mingw32-ranlib
+          export STRIP=x86_64-w64-mingw32-strip
+          ./configure --host=x86_64-w64-mingw32 --prefix=/mingw64
+
+      - name: Build
+        shell: msys2 {0}
+        run: |
+          set -e
+          cd socat-1.8.0.3
+          make -j$(nproc)
+          file socat || true
+
+      - name: Install to staging
+        shell: msys2 {0}
+        run: |
+          set -e
+          cd socat-1.8.0.3
+          rm -rf dist
+          mkdir -p dist
+          if [ -f socat.exe ]; then
+            cp -v socat.exe dist/
+          elif [ -f src/socat.exe ]; then
+            cp -v src/socat.exe dist/
+          fi
+
+          if [ -f filan.exe ]; then cp -v filan.exe dist/; fi
+          if [ -f procan.exe ]; then cp -v procan.exe dist/; fi
+          
+
+      - name: Package artifact (zip)
+        shell: bash
+        run: |
+          set -e
+          cd socat-1.8.0.3/dist
+          zip -r "../../socat-${SOCAT_VERSION}-windows-x64.zip" .
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: socat-${{ env.SOCAT_VERSION }}-windows-x64
+          path: socat-1.8.0.3/dist/*
+
+  release:
+    name: Create GitHub Release
+    needs: build-windows-msys2
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: socat-1.8.0.3-windows-x64
+          path: dist
+
+      - name: Re-zip (if needed)
+        run: |
+          set -e
+          if [ ! -f socat-1.8.0.3-windows-x64.zip ]; then
+            zip -r socat-1.8.0.3-windows-x64.zip dist
+          fi
+
+      - name: Create release and upload asset
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            socat-1.8.0.3-windows-x64.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
