@@ -1,4 +1,4 @@
-name: Build Socat for Windows (with MSYS2)
+name: Build Socat for Windows (with MSYS2 - Correct Host)
 
 on:
   workflow_dispatch:
@@ -8,22 +8,19 @@ on:
 
 jobs:
   build-windows-with-msys2:
-    # 다시 Windows 환경으로 돌아옵니다.
     runs-on: windows-latest
 
     steps:
       # 1. 리포지토리 코드 체크아웃
-      # MSYS2 셸은 Git의 줄바꿈 자동 변환에 영향을 받지 않으므로 eol 설정이 필요 없습니다.
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. MSYS2 환경 설정 (가장 중요한 단계)
+      # 2. MSYS2 환경 설정
       - name: Set up MSYS2
         uses: msys2/setup-msys2@v2
         with:
-          # MINGW64 환경을 업데이트
           update: true
-          # MSYS2의 pacman 패키지 관리자로 필요한 모든 도구를 한번에 설치
+          # MINGW64 환경을 위한 모든 필수 도구 설치
           install: >-
             git
             make
@@ -31,16 +28,14 @@ jobs:
             mingw-w64-x86_64-openssl
             mingw-w64-x86_64-readline
 
-      # 3. Socat 컴파일 (MSYS2 셸에서 실행)
-      # 이제 모든 것이 간단하고 명확해집니다.
+      # 3. Socat 컴파일 (가장 중요한 수정)
       - name: Build Socat
-        # 모든 run 명령어는 MSYS2의 MINGW64 셸에서 실행됩니다.
         shell: msys2 {0}
         run: |
           cd socat-1.8.0.3
           
-          # 이제 configure 스크립트는 필요한 모든 헤더와 라이브러리를 찾을 수 있습니다.
-          ./configure
+          # --host 플래그를 추가하여 Windows용으로 빌드하도록 명시적으로 지시
+          ./configure --host=x86_64-w64-mingw32 --disable-libwrap --disable-fips
           make
           
           echo "--- Compilation successful ---"
