@@ -8,7 +8,6 @@ on:
 
 jobs:
   build-windows-on-linux:
-    # 이제 Linux 가상 환경에서 실행합니다.
     runs-on: ubuntu-latest
 
     steps:
@@ -20,29 +19,28 @@ jobs:
       - name: Install Build Dependencies (MinGW)
         run: |
           sudo apt-get update
-          # mingw-w64: Windows용 크로스 컴파일러
-          # build-essential: make, gcc 등 기본 빌드 도구
-          # zip: 패키징용
           sudo apt-get install -y mingw-w64 build-essential zip
 
-      # 3. Socat 크로스 컴파일
+      # 3. Socat 크로스 컴파일 (실행 권한 문제 해결)
       - name: Cross-compile Socat for Windows
-        # 이제 복잡한 트릭 없이, 표준 Linux 셸에서 직접 실행합니다.
         run: |
           cd socat-1.8.0.3
           
+          echo "--- Granting execute permission to configure script ---"
+          # Git 체크아웃 후 실행 권한이 없을 수 있으므로 명시적으로 추가
+          chmod +x configure
+          
           echo "--- Running configure for cross-compilation ---"
           # --host: 어떤 시스템을 타겟으로 빌드할지 지정 (Windows 64비트)
-          # 이것이 크로스 컴파일의 핵심입니다.
           ./configure --host=x86_64-w64-mingw32 --disable-libwrap --disable-fips
           
           echo "--- Running make ---"
           make
           
           echo "--- Compilation successful, socat.exe created. ---"
-          file socat.exe # 생성된 파일이 Windows PE 파일인지 확인 (PE32+ executable ... for MS Windows)
+          file socat.exe
 
-      # 4. 결과물 패키징 (socat.exe + 필요한 Windows DLLs)
+      # 4. 결과물 패키징
       - name: Package artifacts
         run: |
           mkdir -p release_package
@@ -51,11 +49,10 @@ jobs:
           cp socat-1.8.0.3/socat.exe release_package/
 
           echo "Copying required MinGW DLLs..."
-          # MinGW로 빌드된 socat.exe가 의존하는 Windows용 DLL들을 복사합니다.
-          # 이 파일들은 MinGW 설치 경로에 있습니다.
+          # MinGW로 빌드된 socat.exe가 의존하는 Windows용 DLL들을 복사
           cp /usr/x86_64-w64-mingw32/bin/libgcc_s_seh-1.dll release_package/
           cp /usr/x86_64-w64-mingw32/bin/libwinpthread-1.dll release_package/
-          # OpenSSL 의존성 DLL 복사 (socat은 libssl, libcrypto를 사용)
+          # socat은 libssl, libcrypto를 사용하므로 해당 DLL 복사
           cp /usr/x86_64-w64-mingw32/bin/libssl-*.dll release_package/
           cp /usr/x86_64-w64-mingw32/bin/libcrypto-*.dll release_package/
           
