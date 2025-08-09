@@ -8,7 +8,7 @@ on:
 
 jobs:
   build-windows-msys2:
-    name: Build socat 1.8.0.3 (Windows MSYS2/MinGW64)
+    name: Build socat 1.8.0.3 (Windows MinGW64)
     runs-on: windows-latest
 
     env:
@@ -18,7 +18,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up MSYS2
+      - name: Set up MSYS2 (MinGW64)
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
@@ -48,10 +48,11 @@ jobs:
       - name: Show toolchain info
         shell: msys2 {0}
         run: |
+          set -e
           uname -a
           which gcc
           gcc --version
-          pacman -Q | grep -E 'mingw-w64-x86_64-(gcc|openssl|readline|zlib|libiconv)'
+          pacman -Q | grep -E 'mingw-w64-x86_64-(gcc|openssl|readline|zlib|libiconv|pkgconf)'
 
       - name: Prepare source
         shell: msys2 {0}
@@ -75,6 +76,10 @@ jobs:
           export RANLIB=x86_64-w64-mingw32-ranlib
           export STRIP=x86_64-w64-mingw32-strip
           export PKG_CONFIG_PATH="/mingw64/lib/pkgconfig"
+          export CFLAGS="-O2 -pipe -DWIN32 -D_WINDOWS"
+          export CPPFLAGS="-DWIN32 -D_WINDOWS"
+          export LDFLAGS="-Wl,--as-needed"
+          export LIBS="-lws2_32"
           ./configure --host=x86_64-w64-mingw32 --prefix=/mingw64
 
       - name: Build
@@ -82,9 +87,14 @@ jobs:
         run: |
           set -e
           cd socat-1.8.0.3
-          make -j$(nproc)
-          ls -al
-          file socat* || true
+          make -j"$(nproc)"
+          echo "Built files:"
+          ls -al .
+          ls -al src || true
+          if command -v file >/dev/null 2>&1; then
+            file socat.exe 2>/dev/null || true
+            file src/socat.exe 2>/dev/null || true
+          fi
 
       - name: Install to staging
         shell: msys2 {0}
@@ -97,9 +107,26 @@ jobs:
             cp -v socat.exe dist/
           elif [ -f src/socat.exe ]; then
             cp -v src/socat.exe dist/
+          elif [ -f socat ]; then
+            cp -v socat dist/socat.exe
+          elif [ -f src/socat ]; then
+            cp -v src/socat dist/socat.exe
           fi
-          if [ -f filan.exe ]; then cp -v filan.exe dist/; fi
-          if [ -f procan.exe ]; then cp -v procan.exe dist/; fi
+          for f in filan procan; do
+            if [ -f "$f.exe" ]; then cp -v "$f.exe" dist/; fi
+            if [ -f "src/$f.exe" ]; then cp -v "src/$f.exe" dist/; fi
+          done
+          for dll in \
+            /mingw64/bin/libwinpthread-*.dll \
+            /mingw64/bin/libgcc_s_seh-*.dll \
+            /mingw64/bin/libstdc++-*.dll \
+            /mingw64/bin/libcrypto-*.dll \
+            /mingw64/bin/libssl-*.dll \
+            /mingw64/bin/zlib*.dll \
+            /mingw64/bin/libreadline*.dll \
+            /mingw64/bin/libiconv-*.dll; do
+            if [ -f "$dll" ]; then cp -v "$dll" dist/; fi
+          done
 
       - name: Package artifact (zip)
         shell: bash
@@ -112,7 +139,11 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: socat-${{ env.SOCAT_VERSION }}-windows-x64
-          path: socat-1.8.0.3/dist/*
+          path: |
+            socat-1.8.0.3/dist/*
+            socat-1.8.0.3/socat-1.8.0.3-windows-x64.zip
+          if-no-files-found: warn
+          retention-days: 7
 
   release:
     name: Create GitHub Release
@@ -133,7 +164,11 @@ jobs:
           set -e
           if [ -f "socat-1.8.0.3-windows-x64.zip" ]; then rm -f socat-1.8.0.3-windows-x64.zip; fi
           cd dist
-          zip -r ../socat-1.8.0.3-windows-x64.zip .
+          if [ -f "socat-1.8.0.3-windows-x64.zip" ]; then
+            mv socat-1.8.0.3-windows-x64.zip ..
+          else
+            zip -r ../socat-1.8.0.3-windows-x64.zip .
+          fi
 
       - name: Create release and upload asset
         uses: softprops/action-gh-release@v2
