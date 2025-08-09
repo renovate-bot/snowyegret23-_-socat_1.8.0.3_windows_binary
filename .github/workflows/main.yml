@@ -21,11 +21,11 @@ jobs:
 
       - name: Compile Socat
         run: |
-          bash.exe --login -c "cd socat-1.8.0.3 && CFLAGS='-D_GNU_SOURCE -D_XOPEN_SOURCE=600' ./configure --disable-libwrap --disable-fips && make"
+          bash.exe --login -c "cd \"$(cygpath '${{ github.workspace }}')/socat-1.8.0.3\" && CFLAGS='-D_GNU_SOURCE -D_XOPEN_SOURCE=600' ./configure --disable-libwrap --disable-fips && make"
 
       - name: Package artifacts
         run: |
-          bash.exe --login -c "mkdir release_package && cp socat-1.8.0.3/socat.exe release_package/ && for dll in \$(ldd socat-1.8.0.3/socat.exe | grep '=> /usr/bin' | awk '{print \$3}'); do cp \"\$dll\" release_package/; done && cd release_package && zip ../socat-windows.zip *"
+          bash.exe --login -c "cd \"$(cygpath '${{ github.workspace }}')\" && mkdir release_package && cp socat-1.8.0.3/socat.exe release_package/ && for dll in \$(ldd socat-1.8.0.3/socat.exe | grep '=> /usr/bin' | awk '{print \$3}'); do cp \"\$dll\" release_package/; done && cd release_package && zip ../socat-windows.zip *"
 
       - name: Create Release
         if: startsWith(github.ref, 'refs/tags/')
