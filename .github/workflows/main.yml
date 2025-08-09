@@ -21,56 +21,51 @@ jobs:
         with:
           packages: make gcc-g++ libssl-devel zip
 
-      # 3. Socat 컴파일 (가장 안정적인 스크립트 실행 방식으로 수정)
+      # 3. Socat 컴파일 (줄 바꿈 문제 해결)
       - name: Compile Socat
         run: |
-          $BASH_SCRIPT = @"
+          # Bash 스크립트 내용을 PowerShell 변수에 저장 (이때는 CRLF 상태)
+          $BASH_SCRIPT_CONTENT = @"
           #!/bin/bash
-          # 명령어 하나라도 실패하면 즉시 중단하여 오류를 명확히 함
           set -e
-          
           echo "--- Changing directory to socat source ---"
           cd socat-1.8.0.3
-          
           echo "--- Running configure script ---"
           CFLAGS='-D_GNU_SOURCE -D_XOPEN_SOURCE=600' ./configure --disable-libwrap --disable-fips
-          
           echo "--- Running make ---"
           make
-          
           echo "--- Compilation successful, socat.exe created. ---"
           ls -l socat.exe
           "@
-          Set-Content -Path "compile.sh" -Value $BASH_SCRIPT
-          # bash를 실행하고, 작업 공간으로 이동한 뒤, 스크립트를 실행
+          # Windows(CRLF) 줄 바꿈을 Unix(LF) 줄 바꿈으로 변환
+          $UNIX_SCRIPT_CONTENT = $BASH_SCRIPT_CONTENT -replace "`r`n", "`n"
+          # 변환된 내용을 파일로 저장
+          Set-Content -Path "compile.sh" -Value $UNIX_SCRIPT_CONTENT
+          # bash를 실행하여 스크립트 실행
           bash.exe --login -c "cd '$(cygpath '${{ github.workspace }}')' && ./compile.sh"
 
-      # 4. 결과물 패키징 (동일한 안정적인 방식으로 수정)
+      # 4. 결과물 패키징 (동일하게 줄 바꿈 문제 해결)
       - name: Package artifacts
         run: |
-          $BASH_SCRIPT = @"
+          $BASH_SCRIPT_CONTENT = @"
           #!/bin/bash
           set -e
-          
           echo "--- Packaging files ---"
           mkdir -p release_package
-          
           echo "Copying socat.exe..."
           cp socat-1.8.0.3/socat.exe release_package/
-
           echo "Copying dependencies (DLLs)..."
           for dll in \$(ldd socat-1.8.0.3/socat.exe | grep '=> /usr/bin' | awk '{print \$3}'); do
             cp "\$dll" release_package/
             echo "Copied \$dll"
           done
-          
           echo "Zipping the package..."
           cd release_package
           zip ../socat-windows.zip *
           echo "--- Packaging complete ---"
           "@
-          Set-Content -Path "package.sh" -Value $BASH_SCRIPT
-          # bash를 실행하고, 작업 공간으로 이동한 뒤, 스크립트를 실행
+          $UNIX_SCRIPT_CONTENT = $BASH_SCRIPT_CONTENT -replace "`r`n", "`n"
+          Set-Content -Path "package.sh" -Value $UNIX_SCRIPT_CONTENT
           bash.exe --login -c "cd '$(cygpath '${{ github.workspace }}')' && ./package.sh"
 
       # 5. GitHub Release 생성
