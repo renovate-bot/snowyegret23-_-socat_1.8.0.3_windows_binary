@@ -25,10 +25,16 @@ jobs:
             automake
             libtool
             pkg-config
-            mingw-w64-x86_64-toolchain
+            zip
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-binutils
+            mingw-w64-x86_64-crt
+            mingw-w64-x86_64-headers
+            mingw-w64-x86_64-make
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-tools
             mingw-w64-x86_64-openssl
             mingw-w64-x86_64-readline
-            mingw-w64-x86_64-zip
 
       - name: Prepare build environment
         shell: msys2 {0}
