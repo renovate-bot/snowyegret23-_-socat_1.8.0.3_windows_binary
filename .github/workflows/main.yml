@@ -63,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
           v="${{ steps.ver.outputs.version }}"
-          mkdir -p out
+          mkdir -p out/bin
           exe_path="$(find socat-1.8.0.3 -maxdepth 3 -type f -name 'socat.exe' | head -n 1 || true)"
           if [[ -z "$exe_path" ]]; then
             exe_path="$(find socat-1.8.0.3 -maxdepth 3 -type f -name 'socat' | head -n 1 || true)"
@@ -72,9 +72,17 @@ jobs:
             echo "socat binary not found"
             exit 1
           fi
-          cp "$exe_path" "out/socat-${v}-msys2-x86_64.exe"
+          cp "$exe_path" "out/bin/socat.exe"
+
+          deps="$(ldd out/bin/socat.exe | awk '{print $3}' | grep -E '^/usr/bin/' || true)"
+          for p in $deps; do
+            if [[ -f "$p" ]]; then
+              cp -f "$p" out/bin/
+            fi
+          done
+
           cd out
-          7z a -tzip "socat-${v}-windows-msys2-x86_64.zip" "socat-${v}-msys2-x86_64.exe"
+          7z a -tzip "socat-${v}-windows-msys2-x86_64.zip" "bin/*"
 
       - uses: actions/upload-artifact@v4
         with:
