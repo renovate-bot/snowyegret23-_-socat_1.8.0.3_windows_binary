@@ -22,14 +22,11 @@ jobs:
 
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: MSYS
           update: true
           install: >-
-            mingw-w64-x86_64-toolchain
-            mingw-w64-x86_64-openssl
-            mingw-w64-x86_64-readline
-            mingw-w64-x86_64-libiconv
-            mingw-w64-x86_64-zlib
+            base-devel
+            gcc
             make
             autoconf
             automake
@@ -75,14 +72,14 @@ jobs:
             echo "socat binary not found"
             exit 1
           fi
-          cp "$exe_path" "out/socat-${v}-x86_64.exe"
+          cp "$exe_path" "out/socat-${v}-msys2-x86_64.exe"
           cd out
-          7z a -tzip "socat-${v}-windows-x86_64.zip" "socat-${v}-x86_64.exe"
+          7z a -tzip "socat-${v}-windows-msys2-x86_64.zip" "socat-${v}-msys2-x86_64.exe"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: socat-windows-x86_64
-          path: out/socat-*-windows-x86_64.zip
+          name: socat-windows-msys2-x86_64
+          path: out/socat-*-windows-msys2-x86_64.zip
 
   release:
     needs: build
@@ -93,7 +90,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: socat-windows-x86_64
+          name: socat-windows-msys2-x86_64
           path: dist
 
       - uses: softprops/action-gh-release@v2
