@@ -1,4 +1,4 @@
-name: Build Socat for Windows (with MSYS2 - Correct Host)
+name: Build Socat for Windows (MSYS2 / mingw-w64)
 
 on:
   workflow_dispatch:
@@ -11,55 +11,97 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      # 1. 리포지토리 코드 체크아웃
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. MSYS2 환경 설정
-      - name: Set up MSYS2
+      - name: Set up MSYS2 (install required packages)
         uses: msys2/setup-msys2@v2
         with:
           update: true
-          # MINGW64 환경을 위한 모든 필수 도구 설치
           install: >-
             git
             make
+            autoconf
+            automake
+            libtool
+            pkg-config
             mingw-w64-x86_64-toolchain
             mingw-w64-x86_64-openssl
             mingw-w64-x86_64-readline
+            mingw-w64-x86_64-zip
 
-      # 3. Socat 컴파일 (가장 중요한 수정)
-      - name: Build Socat
+      - name: Prepare build environment
         shell: msys2 {0}
         run: |
-          cd socat-1.8.0.3
-          
-          # --host 플래그를 추가하여 Windows용으로 빌드하도록 명시적으로 지시
-          ./configure --host=x86_64-w64-mingw32 --disable-libwrap --disable-fips
-          make
-          
-          echo "--- Compilation successful ---"
-          file socat.exe
+          # Ensure mingw64 binaries are preferred
+          export PATH="/mingw64/bin:$PATH"
+          echo "Using PATH: $PATH"
+          # If the source directory doesn't exist, try downloading official tarball
+          if [ ! -d "socat-1.8.0.3" ]; then
+            echo "socat-1.8.0.3 directory not found — downloading..."
+            curl -L -o socat-1.8.0.3.tar.gz "https://www.dest-unreach.org/socat/download/socat-1.8.0.3.tar.gz" || true
+            if [ -f socat-1.8.0.3.tar.gz ]; then
+              tar xzf socat-1.8.0.3.tar.gz
+            else
+              echo "Source archive not found and directory missing. Please add socat-1.8.0.3 to the repository or ensure download URL is reachable."
+              exit 1
+            fi
+          else
+            echo "Source directory found."
+          fi
 
-      # 4. 결과물 패키징
+      - name: Configure and build Socat (mingw-w64)
+        shell: msys2 {0}
+        run: |
+          export PATH="/mingw64/bin:$PATH"
+          cd socat-1.8.0.3
+
+          # regenerate build system if necessary
+          if [ -f configure.ac ] && [ ! -f configure ]; then
+            echo "Running autoreconf to generate configure..."
+            autoreconf -fi
+          fi
+
+          # Configure for Windows cross-compile (mingw-w64)
+          ./configure --host=x86_64-w64-mingw32 --prefix=/mingw64 --disable-libwrap --disable-fips --with-openssl=/mingw64
+          
+          # Build using parallel jobs
+          make -j$(nproc || echo 2)
+
+          # Strip binary to reduce size
+          strip socat.exe || true
+
+          echo "--- Compilation successful ---"
+          file socat.exe || true
+
       - name: Package artifacts
         shell: msys2 {0}
         run: |
+          export PATH="/mingw64/bin:$PATH"
           mkdir -p release_package
-          
+
           echo "Copying socat.exe..."
           cp socat-1.8.0.3/socat.exe release_package/
 
+          echo "Copying license and README if present..."
+          for f in socat-1.8.0.3/README* socat-1.8.0.3/COPYING socat-1.8.0.3/LICENSE*; do
+            [ -f "$f" ] && cp "$f" release_package/ || true
+          done
+
           echo "Copying required runtime DLLs..."
-          # ldd를 이용해 socat.exe에 필요한 모든 DLL을 찾아 자동으로 복사
-          ldd socat-1.8.0.3/socat.exe | grep -o '/mingw64/bin/.*\.dll' | xargs -I {} cp {} release_package/
-          
+          # Use ldd to list dependencies; copy the mingw64 DLLs into the package
+          ldd socat-1.8.0.3/socat.exe | grep -o '/mingw64/bin/[^ ]*\.dll' | sort -u | xargs -r -I {} cp {} release_package/ || true
+
+          echo "Listing release_package contents:"
+          ls -al release_package || true
+
           echo "Zipping the package..."
           cd release_package
-          zip ../socat-windows.zip *
+          zip -r ../socat-windows.zip * || (echo "zip failed" && exit 1)
+          cd ..
           echo "--- Packaging complete ---"
+          ls -lh socat-windows.zip || true
 
-      # 5. GitHub Release 생성
       - name: Create Release
         if: startsWith(github.ref, 'refs/tags/')
         id: create_release
@@ -70,11 +112,10 @@ jobs:
           tag_name: ${{ github.ref }}
           release_name: Release ${{ github.ref_name }}
           body: |
-            Automated release of socat for Windows, built with MSYS2 via GitHub Actions.
+            Automated release of socat for Windows (built with MSYS2 / mingw-w64).
           draft: false
           prerelease: false
 
-      # 6. 압축 파일을 Release에 업로드
       - name: Upload Release Asset
         if: startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-release-asset@v1
